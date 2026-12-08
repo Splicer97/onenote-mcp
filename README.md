@@ -101,7 +101,7 @@ Other MCP clients (Claude Desktop, Cursor, VS Code) use the same `command`, `arg
 | `listPages` | all | Pages of a section (`sectionId`, or `sectionName` plus optional `notebookName`) |
 | `getPage` | all | Page content as Markdown (default), raw HTML with element IDs (`format: "html"`), or numbered blocks plus a `blocksVersion` for `composePage` (`format: "blocks"`) |
 | `searchPages` | all | Pages whose title contains `query`, optionally within a notebook or section |
-| `createPage` | write-section | New page in the writable section; `content` is Markdown, HTML or text |
+| `createPage` | write-section | New page in the writable section; `content` is Markdown, HTML or text, or `contentFile` names a local file to use as the body; `files` uploads local files with the page (see below) |
 | `composePage` | write-section | New page in the writable section built from the blocks of one source page or several merged pages, copied verbatim under added headings, optionally restyled with `theme: "developer"` (see below) |
 | `appendToPage` | write-section | Append content to a page in the writable section |
 | `updatePage` | write-section | OneNote PATCH commands (`target`: `body`, `title`, `#data-id` or a generated element ID) |
@@ -126,6 +126,20 @@ To merge pages, pass `sources`, a list of `{ pageId, version }` (up to 20 pages,
 With `theme: "developer"`, the page also gets one consistent look instead of the source's mixed formatting. Every block is set in Consolas 10.5pt with GitHub-style colours, and the source's fonts, sizes, colours, highlights, bold, italic and underline are dropped. Text, links, note tags, strike-through, tables and images stay, and tables keep their borders. Each section becomes a window-style table, with the heading in a title bar and one shaded row per `refs` item, so list related blocks as one range. A section with `panel: "dark"` is rendered as a terminal, for commands.
 
 OneNote returns attachments as XHTML self-closing tags (`<object ... />`). HTML parsers ignore that slash, so the server expands such tags before parsing; otherwise an attachment would swallow the content after it.
+
+### Uploading local files (`createPage`)
+
+`files` uploads local files with a new page. Each entry has a `name` (letters and digits), an absolute `path` and, optionally, a `contentType`. The body refers to a file as `name:<name>`:
+
+- `<img src="name:scan" />`, or `![scan](name:scan)` in Markdown, shows an image.
+- `<object data-attachment="letter.pdf" data="name:letter" type="application/pdf"></object>` attaches a file.
+- `<img data-render-src="name:letter" />` shows each page of a PDF as an image.
+
+`contentFile` is the absolute path of a local UTF-8 file to use as the page body instead of `content`, so a prepared page isn't retyped.
+
+The server sends nothing if a listed file isn't referenced in the body, a reference has no file, a path isn't absolute, a file is empty, or a file shown with `<img src>` isn't an image. It never uploads its own token cache: files in that folder are recognised by their identity on disk, so a UNC path, a mapped drive or a hard link to them is refused as well, and so is any file with the shape of an MSAL token cache. The name `Presentation` is reserved for the page itself. The server also keeps to Microsoft Graph's limits for a new page: five files, and 4 MB for the whole request. To upload more, spread the files over several pages; files can't be added to a page later.
+
+After creating the page, the server reads it back and reports in `verification` whether each uploaded image and attachment is on the page byte for byte (SHA-256). A PDF used only with `data-render-src` isn't kept on the page, so its `onPage` is `null`.
 
 ## Development
 

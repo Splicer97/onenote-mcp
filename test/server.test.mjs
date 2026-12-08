@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -170,4 +174,94 @@ test('composePage merges several source pages into one page', async () => {
   const { posted } = fake.state.created[0];
   assert.match(posted, /<body><p [^>]*>Source 1: Personal \/ Journal \/ Part one \(last modified 2020-01-01T00:00:00Z\)<\/p><p [^>]*>Source 2: Personal \/ Journal \/ Part two \(last modified 2020-02-02T00:00:00Z\)<\/p>/);
   assert.match(posted, /<td [^>]*><p [^>]*>two-a<\/p><\/td><\/tr><tr><td [^>]*><p [^>]*>one-a<\/p><p [^>]*>one-b<\/p><\/td>/);
+});
+
+test('createPage uploads local files and takes its body from a file', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'onenote-mcp-test-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const save = async (name, data) => {
+    const file = path.join(folder, name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, data);
+    return file;
+  };
+  const scanBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]);
+  const letterBytes = Buffer.from('%PDF-1.7 \x00\xff binary', 'latin1');
+  const scan = { name: 'scan', path: await save('scan.png', scanBytes) };
+  const letter = { name: 'letter', path: await save('letter.pdf', letterBytes) };
+  const contentFile = await save(
+    'body.html',
+    '\uFEFF<p>Nummer 12345 für Zoë</p><img src="name:scan" alt="scan" />' +
+      '<object data-attachment="letter.pdf" data="name:letter" type="application/pdf" /><p>after</p>',
+  );
+  const { call, fake } = await connect({ ...WRITE_ENV, ONENOTE_CACHE_DIR: path.join(folder, 'cache') });
+  const base = { title: 'Record', contentFile, contentFormat: 'html' };
+  const refused = async (args) => {
+    const result = await call('createPage', { ...base, ...args });
+    assert.equal(result.error, true, result.text);
+    return result.text;
+  };
+  const padded = async (name, bytes) => save(name, Buffer.concat([bytes, Buffer.alloc(2_200_000)]));
+
+  assert.match(await refused({ content: 'x', files: [scan, letter] }), /Give either content or contentFile/);
+  assert.match(await refused({ files: [scan] }), /refers to name:letter, but files has no such entry/);
+  assert.match(await refused({ files: [scan, letter, { name: 'spare', path: scan.path }] }), /Not referenced in the body: spare/);
+  assert.match(await refused({ files: [scan, { name: 'letter', path: 'letter.pdf' }] }), /absolute path/);
+  assert.match(await refused({ files: [scan, { name: 'letter', path: path.join(folder, 'none.pdf') }] }), /no such file/);
+  assert.match(await refused({ files: [scan, { name: 'letter', path: await save('cache/msal-cache.json', '{}') }] }), /token-cache folder/);
+  // Another path to the same file is refused as well (where the file system has hard links).
+  const link = path.join(folder, 'linked.json');
+  if (await fs.link(path.join(folder, 'cache', 'msal-cache.json'), link).then(() => true, () => false)) {
+    assert.match(await refused({ files: [scan, { name: 'letter', path: link }] }), /token-cache folder/);
+  }
+  // So is a copy of a token cache anywhere else, which is known by its shape.
+  const copy = await save('copy.json', '{"Account":{},"AccessToken":{},"RefreshToken":{}}');
+  assert.match(await refused({ files: [scan, { name: 'letter', path: copy }] }), /looks like a sign-in token cache/);
+  assert.match(await refused({ files: [{ name: 'scan', path: letter.path }, letter] }), /is application\/pdf, not an image/);
+  const tooBig = [{ name: 'scan', path: await padded('big.png', scanBytes) }, { name: 'letter', path: await padded('big.pdf', letterBytes) }];
+  assert.match(await refused({ files: tooBig }), /come to 4\.\d MB; Microsoft Graph accepts at most 4 MB/);
+  const reserved = await call('createPage', {
+    title: 'Deck',
+    content: '<object data-attachment="deck.pdf" data="name:Presentation" type="application/pdf"></object>',
+    files: [{ name: 'Presentation', path: letter.path }],
+  });
+  assert.match(reserved.text, /reserved for the page itself/);
+  assert.equal(fake.writes().length, 0);
+
+  const result = await call('createPage', { ...base, files: [scan, letter] });
+  assert.equal(result.error, false, result.text);
+  const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const body = JSON.parse(result.text);
+  assert.equal(body.filesUploaded, 2);
+  assert.deepEqual(body.verification, {
+    ok: true,
+    files: [
+      { name: 'scan', bytes: scanBytes.length, sha256: digest(scanBytes), onPage: true },
+      { name: 'letter', bytes: letterBytes.length, sha256: digest(letterBytes), onPage: true },
+    ],
+  });
+  const [created] = fake.state.created;
+  assert.match(
+    created.posted,
+    /<body><p>Nummer 12345 für Zoë<\/p><img src="name:scan" alt="scan" \/><object data-attachment="letter\.pdf" data="name:letter" type="application\/pdf"><\/object><p>after<\/p><\/body>/,
+  );
+  assert.deepEqual(
+    created.parts.map((part) => [part.name, part.contentType]),
+    [['Presentation', 'application/xhtml+xml'], ['scan', 'image/png'], ['letter', 'application/pdf']],
+  );
+  assert.deepEqual(created.parts[1].bytes, scanBytes);
+  assert.deepEqual(created.parts[2].bytes, letterBytes);
+
+  // Markdown: an image, and an attachment written the self-closing way, which must not swallow what follows.
+  const markdown = await call('createPage', {
+    title: 'Scan',
+    content: '![scan](name:scan)\n\n<object data-attachment="letter.pdf" data="name:letter" type="application/pdf" />\n\nafter',
+    files: [scan, letter],
+  });
+  assert.equal(markdown.error, false, markdown.text);
+  assert.equal(JSON.parse(markdown.text).verification.ok, true);
+  assert.match(
+    fake.state.created[1].posted,
+    /<p><img src="name:scan" alt="scan" \/><\/p>\s*<object data-attachment="letter\.pdf" data="name:letter" type="application\/pdf"><\/object>\s*<p>after<\/p>/,
+  );
 });
