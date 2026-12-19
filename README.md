@@ -30,14 +30,16 @@ npm test
 npm run auth
 ```
 
-`npm run auth` prints a URL (`https://www.microsoft.com/link`) and a code. Sign in with your **personal** Microsoft account and accept the consent prompt for OneNote and basic profile. MSAL keeps the token cache, including the refresh token, in `%LOCALAPPDATA%\onenote-mcp\msal-cache.json` (`~/.local/state/onenote-mcp/` on Linux and macOS). Sessions renew silently from that cache, so you don't sign in again every hour. Other commands:
+`npm run auth` prints a URL (`https://www.microsoft.com/link`) and a code. Sign in with your **personal** Microsoft account and accept the consent prompt for OneNote and basic profile. MSAL keeps the token cache, including the refresh token, in macOS Keychain on Mac, and in `msal-cache.json` under the cache directory on Windows and Linux. Sessions renew silently from that cache, so you don't sign in again every hour. Other commands:
 
 ```
 npm run auth -- --status     # show the signed-in account
 npm run auth -- --sign-out   # remove the cached account
 ```
 
-Within one process, token-cache saves run one at a time and atomically replace the file. Processes don't lock the cache against each other, so close Copilot sessions that use the server before you sign out. A session that refreshes its token at that moment could save the account back.
+To migrate an existing Mac installation, close sessions running the old server and run `npm run auth -- --migrate-keychain`. The command saves the cache to Keychain, verifies the session through MSAL, then removes the original JSON file. The Mac cache directory holds only the Keychain synchronization marker and lock.
+
+For the Windows and Linux file cache, saves run one at a time and atomically replace the file. Processes don't lock the cache against each other, so close Copilot sessions that use the server before you sign out. A session that refreshes its token at that moment could save the account back.
 
 An assistant can also sign in through the `authenticate` tool. It returns the URL and code, and the user finishes in a browser.
 
@@ -48,7 +50,7 @@ An assistant can also sign in through the `authenticate` tool. It returns the UR
 | `ONENOTE_ACCESS` | `read-only` | `read-only` or `write-section`. Any other value means read-only. |
 | `ONENOTE_WRITE_SECTION` | (none) | Name of the only writable section (`write-section` mode). |
 | `ONENOTE_WRITE_NOTEBOOK` | (none) | Notebook that must contain the writable section. |
-| `ONENOTE_CACHE_DIR` | `%LOCALAPPDATA%\onenote-mcp` | Folder for the MSAL token cache. |
+| `ONENOTE_CACHE_DIR` | `%LOCALAPPDATA%\onenote-mcp` | Folder for the file cache or macOS Keychain synchronization marker. |
 | `ONENOTE_CLIENT_ID` | `14d82eec-204b-4c2f-b7e8-296a70dab67e` | Public client ID ("Microsoft Graph Command Line Tools"). It must allow personal accounts and the device code flow. |
 
 ### GitHub Copilot CLI

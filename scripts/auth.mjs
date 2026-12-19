@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Terminal sign-in helper: node scripts/auth.mjs [--status | --sign-out]
-import { Auth } from '../lib/auth.mjs';
+// Terminal sign-in helper: node scripts/auth.mjs [--status | --sign-out | --migrate-keychain]
+import { Auth, migrateCacheToKeychain } from '../lib/auth.mjs';
 import { loadConfig } from '../lib/config.mjs';
 
 const config = loadConfig();
@@ -11,18 +11,21 @@ async function verify() {
   await auth.getAccessToken();
   const account = await auth.getAccount();
   console.log(`Signed in as ${account.username} (personal Microsoft account).`);
-  console.log(`Token cache: ${config.cacheFile}`);
+  console.log(`Token cache: ${config.cacheBackend === 'keychain' ? 'macOS Keychain' : config.cacheFile}`);
 }
 
 try {
-  if (arg === '--sign-out') {
+  if (arg === '--migrate-keychain') {
+    const migrated = await migrateCacheToKeychain(config);
+    console.log(migrated ? 'Migrated the token cache to macOS Keychain.' : 'No file cache to migrate.');
+  } else if (arg === '--sign-out') {
     const removed = await auth.signOut();
     console.log(removed.length ? `Signed out: ${removed.join(', ')}` : 'No cached account.');
   } else if (arg === '--status') {
     if (await auth.getAccount()) await verify();
     else console.log('Not signed in.');
   } else if (arg) {
-    console.error('Usage: node scripts/auth.mjs [--status | --sign-out]');
+    console.error('Usage: node scripts/auth.mjs [--status | --sign-out | --migrate-keychain]');
     process.exitCode = 2;
   } else {
     let signedIn = false;

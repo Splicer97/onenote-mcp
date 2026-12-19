@@ -13,4 +13,4 @@ await server.connect(new StdioServerTransport());
 const scope = config.mode === ACCESS_WRITE_ALL ? 'writes enabled in all accessible sections' : config.writeSection
   ? `writes limited to section "${config.writeSection}"${config.writeNotebook ? ` in notebook "${config.writeNotebook}"` : ''}`
   : 'read-only';
-console.error(`[onenote-mcp] started: ${scope}; token cache ${config.cacheFile}`);
+console.error(`[onenote-mcp] started: ${scope}; token cache ${config.cacheBackend === 'keychain' ? 'macOS Keychain' : config.cacheFile}`);
