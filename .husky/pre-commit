@@ -1,0 +1,9 @@
+if ! command -v npm >/dev/null 2>&1; then
+  nvm_script="${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+  if [ -s "$nvm_script" ]; then
+    . "$nvm_script"
+    nvm use --silent default || exit 1
+  fi
+fi
+
+npm test

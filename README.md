@@ -1,17 +1,18 @@
 # OneNote MCP Server (personal account, guarded fork)
 
-A Model Context Protocol (MCP) server that lets AI assistants read Microsoft OneNote, and optionally write to **one** section, for a **personal Microsoft account**.
+A Model Context Protocol (MCP) server that lets AI assistants read Microsoft OneNote, and optionally edit pages in selected sections, for a **personal Microsoft account**.
 
 > Fork of [danosb/onenote-mcp](https://github.com/danosb/onenote-mcp), which builds on [azure-onenote-mcp-server](https://github.com/ZubeidHendricks/azure-onenote-mcp-server) by Zubeid Hendricks. The server was rewritten; see [Changes from upstream](#changes-from-upstream).
 
 ## Access model
 
-The server is **read-only by default**. Write tools exist only when it is started with `ONENOTE_ACCESS=write-section`, and then every write is limited to one section:
+The server is **read-only by default**. Set `ONENOTE_ACCESS` to choose the write scope.
 
 | Mode | Started with | Tools |
 | --- | --- | --- |
 | `read-only` (default) | no `ONENOTE_*` settings, or `ONENOTE_ACCESS=read-only` | read tools only; the Graph client has no write capability |
 | `write-section` | `ONENOTE_ACCESS=write-section` and `ONENOTE_WRITE_SECTION=<section name>` | read tools plus `createPage`, `composePage`, `appendToPage`, `updatePage`, `deletePage` |
+| `write-all` | `ONENOTE_ACCESS=write-all` | read tools plus `createPage`, `composePage`, `appendToPage`, and `updatePage` in all accessible sections |
 
 In `write-section` mode, the guard (`lib/guard.mjs`) resolves the section by name, case-insensitive. Set `ONENOTE_WRITE_NOTEBOOK` to limit the match to one notebook. Writes are refused when no section matches or more than one does. The guard resolves the section again before every write, so renaming the section or adding a second section with the same name revokes write access immediately. Before each page write, the guard also reads the target page from Graph and checks its parent section, then writes to the page ID Graph returned. The Graph layer (`lib/graph.mjs`) sends only three write shapes: create a page in a section, PATCH a page's content, and delete a page. It refuses every other method, path and host.
 
@@ -47,11 +48,24 @@ An assistant can also sign in through the `authenticate` tool. It returns the UR
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ONENOTE_ACCESS` | `read-only` | `read-only` or `write-section`. Any other value means read-only. |
+| `ONENOTE_ACCESS` | `read-only` | `read-only`, `write-section`, or `write-all`. Any other value means read-only. |
 | `ONENOTE_WRITE_SECTION` | (none) | Name of the only writable section (`write-section` mode). |
 | `ONENOTE_WRITE_NOTEBOOK` | (none) | Notebook that must contain the writable section. |
 | `ONENOTE_CACHE_DIR` | `%LOCALAPPDATA%\onenote-mcp` | Folder for the file cache or macOS Keychain synchronization marker. |
 | `ONENOTE_CLIENT_ID` | `14d82eec-204b-4c2f-b7e8-296a70dab67e` | Public client ID ("Microsoft Graph Command Line Tools"). It must allow personal accounts and the device code flow. |
+
+### Codex
+
+After installing dependencies and signing in with `npm run auth`, add this entry to `~/.codex/config.toml` or replace your existing `[mcp_servers.onenote]` entry:
+
+```toml
+[mcp_servers.onenote]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/onenote-mcp/onenote-mcp.mjs"]
+env = { ONENOTE_ACCESS = "write-all" }
+```
+
+Run `command -v node` after selecting Node.js 20 or later to get the first path. Use the absolute path to the server script for the second. Restart Codex and ask it to list your OneNote notebooks to verify the connection. In `write-all` mode, pass a destination `sectionId` to `createPage` and `composePage`.
 
 ### GitHub Copilot CLI
 
@@ -103,10 +117,10 @@ Other MCP clients (Claude Desktop, Cursor, VS Code) use the same `command`, `arg
 | `listPages` | all | Pages of a section (`sectionId`, or `sectionName` plus optional `notebookName`) |
 | `getPage` | all | Page content as Markdown (default), raw HTML with element IDs (`format: "html"`), or numbered blocks plus a `blocksVersion` for `composePage` (`format: "blocks"`) |
 | `searchPages` | all | Finds pages by title (default), body text (`matchIn: "content"`), or either (`matchIn: "both"`). Optionally filter by notebook or section. Content searches scan up to `scanLimit` candidates (default 100, max 500) and report whether that limit cut the search short. |
-| `createPage` | write-section | New page in the writable section; `content` is Markdown, HTML or text, or `contentFile` names a local file to use as the body; `files` uploads local files with the page (see below) |
-| `composePage` | write-section | New page in the writable section built from the blocks of one source page or several merged pages, copied verbatim under added headings, optionally restyled with `theme: "developer"` (see below) |
-| `appendToPage` | write-section | Append content to a page in the writable section |
-| `updatePage` | write-section | OneNote PATCH commands (`target`: `body`, `title`, `#data-id` or a generated element ID) |
+| `createPage` | write-section, write-all | New page in the writable section; `content` is Markdown, HTML or text, or `contentFile` names a local file to use as the body; `files` uploads local files with the page (see below) |
+| `composePage` | write-section, write-all | New page in the writable section built from the blocks of one source page or several merged pages, copied verbatim under added headings, optionally restyled with `theme: "developer"` (see below) |
+| `appendToPage` | write-section, write-all | Append content to a page in the writable section |
+| `updatePage` | write-section, write-all | OneNote PATCH commands (`target`: `body`, `title`, `#data-id` or a generated element ID) |
 | `deletePage` | write-section | Delete a page in the writable section; `expectedTitle` must match the page title |
 
 Content conversion (`lib/convert.mjs`):
@@ -144,6 +158,8 @@ The server sends nothing if a listed file isn't referenced in the body, a refere
 After creating the page, the server reads it back and reports in `verification` whether each uploaded image and attachment is on the page byte for byte (SHA-256). A PDF used only with `data-render-src` isn't kept on the page, so its `onPage` is `null`.
 
 ## Development
+
+`npm install` sets up the Husky pre-commit hook in a Git checkout. It runs `npm test` before each commit. Run `npm run prepare` to install the hook manually if dependencies were installed with scripts disabled.
 
 `npm test` runs the unit tests against a fake Microsoft Graph, so they never contact OneNote. Put throwaway scripts in `.scratch/`, which git ignores. If you install packages through an npm registry mirror, run `npm run lockfile:public` before committing, so `package-lock.json` only references registry.npmjs.org. A test enforces this.
 
