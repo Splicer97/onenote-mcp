@@ -80,6 +80,21 @@ test('write-all edits both sections and requires an explicit creation target', a
   assert.equal(fake.writes().length, 3);
 });
 
+test('creation restores an empty Graph title before body edits', async () => {
+  const { call, fake } = await connect(WRITE_ENV, { missingNewPageTitle: true });
+  const result = await call('createPage', { title: 'Saved title', content: 'First line' });
+  assert.equal(result.error, false, result.text);
+  const { id, titleWarning } = JSON.parse(result.text);
+  assert.equal(titleWarning, undefined);
+  assert.deepEqual(JSON.parse(fake.writes()[1].body), [
+    { target: 'title', action: 'replace', content: 'Saved title' },
+  ]);
+  assert.equal((await call('appendToPage', { pageId: id, content: 'Second line' })).error, false);
+  const page = await call('getPage', { pageId: id });
+  assert.match(page.text, /"title": "Saved title"/);
+  assert.match(page.text, /First line\s+Second line/);
+});
+
 test('searchPages searches visible body text and reports when the scan limit cuts off results', async () => {
   const { call } = await connect({}, { pages: {
     'page-journal': { id: 'page-journal', title: 'Diary', parentSection: { id: 'sec-journal', displayName: 'Journal' },

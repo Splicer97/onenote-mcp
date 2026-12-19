@@ -32,7 +32,7 @@ export function parseMultipart(body) {
     });
 }
 
-export function createFakeGraph({ sections, pages, resources = {}, encrypted = [] } = {}) {
+export function createFakeGraph({ sections, pages, resources = {}, encrypted = [], missingNewPageTitle = false } = {}) {
   const state = {
     encrypted: new Set(encrypted),
     sections: sections ?? [
@@ -64,7 +64,7 @@ export function createFakeGraph({ sections, pages, resources = {}, encrypted = [
       html = html.replaceAll(`name:${part.name}`, `https://graph.microsoft.com/v1.0/users('me@outlook.com')/onenote/resources/${resourceId}/$value`);
     }
     const title = /<title>([^<]*)<\/title>/.exec(html)?.[1] ?? '';
-    const page = { id, title, html, parentSection: { id: sectionId, displayName: 'AI Manage' } };
+    const page = { id, title: missingNewPageTitle ? '' : title, html, parentSection: { id: sectionId, displayName: 'AI Manage' } };
     state.pages[id] = page;
     state.created.push({ ...page, posted, parts });
     return json(201, { id, title, parentSection: page.parentSection });
@@ -99,7 +99,15 @@ export function createFakeGraph({ sections, pages, resources = {}, encrypted = [
         const html = page.html ?? `<html><head><title>${page.title}</title></head><body><p>body of ${page.id}</p></body></html>`;
         return new Response(html, { status: 200 });
       }
-      if (match[2] && method === 'PATCH') return new Response(null, { status: 204 });
+      if (match[2] && method === 'PATCH') {
+        for (const command of JSON.parse(body)) {
+          if (command.target === 'title' && command.action === 'replace') page.title = command.content;
+          if (command.target === 'body' && command.action === 'append' && page.html) {
+            page.html = page.html.replace('</body>', `${command.content}</body>`);
+          }
+        }
+        return new Response(null, { status: 204 });
+      }
       if (!match[2] && method === 'DELETE') return new Response(null, { status: 204 });
       if (!match[2] && method === 'GET') {
         const { html: _html, ...meta } = page;
