@@ -69,6 +69,17 @@ test('write-section server writes only inside the configured section', async () 
   assert.match(writes[0].body, /<p data-tag="to-do">task<\/p>/);
 });
 
+test('write-all edits both sections and requires an explicit creation target', async () => {
+  const { client, call, fake } = await connect({ ONENOTE_ACCESS: 'write-all' });
+  assert.equal((await client.listTools()).tools.some(({ name }) => name === 'deletePage'), false);
+  assert.equal((await call('createPage', { title: 'Untargeted', content: 'Body' })).error, true);
+  assert.equal((await call('createPage', { title: 'Journal', content: 'Body', sectionId: 'sec-journal' })).error, false);
+  assert.equal((await call('appendToPage', { pageId: 'page-journal', content: 'More' })).error, false);
+  assert.equal((await call('appendToPage', { pageId: 'page-ai', content: 'More' })).error, false);
+  assert.equal(JSON.parse((await call('listSections')).text).every(({ writable }) => writable), true);
+  assert.equal(fake.writes().length, 3);
+});
+
 test('searchPages skips password-protected sections', async () => {
   const { call } = await connect({}, { encrypted: ['sec-journal'] });
   const result = await call('searchPages', { query: 'notes' });
