@@ -80,6 +80,29 @@ test('write-all edits both sections and requires an explicit creation target', a
   assert.equal(fake.writes().length, 3);
 });
 
+test('searchPages searches visible body text and reports when the scan limit cuts off results', async () => {
+  const { call } = await connect({}, { pages: {
+    'page-journal': { id: 'page-journal', title: 'Diary', parentSection: { id: 'sec-journal', displayName: 'Journal' },
+      html: '<title>Head only</title><p>План <strong>на лето</strong></p><p>2027</p><script>hidden phrase</script>' },
+    'page-ai': { id: 'page-ai', title: 'AI notes', parentSection: { id: 'sec-ai', displayName: 'AI Manage' } },
+  } });
+  const search = async (args) => {
+    const result = await call('searchPages', args);
+    assert.equal(result.error, false, result.text);
+    return JSON.parse(result.text);
+  };
+  const body = await search({ query: 'план на ЛЕТО 2027', matchIn: 'content', sectionName: 'Journal' });
+  assert.deepEqual(body.results.map(({ id }) => id), ['page-journal']);
+  assert.equal(body.scanLimitReached, false);
+  for (const query of ['Head only', 'hidden phrase']) {
+    assert.deepEqual((await search({ query, matchIn: 'content' })).results, []);
+  }
+  assert.deepEqual((await search({ query: 'Diary', matchIn: 'both' })).results.map(({ id }) => id), ['page-journal']);
+  const limited = await search({ query: 'missing text', matchIn: 'content', scanLimit: 1 });
+  assert.equal(limited.scannedPages, 1);
+  assert.equal(limited.scanLimitReached, true);
+});
+
 test('searchPages skips password-protected sections', async () => {
   const { call } = await connect({}, { encrypted: ['sec-journal'] });
   const result = await call('searchPages', { query: 'notes' });

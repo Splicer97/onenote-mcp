@@ -100,7 +100,7 @@ Other MCP clients (Claude Desktop, Cursor, VS Code) use the same `command`, `arg
 | `listSections` | all | Sections, including ones in section groups; filter by `notebookId` or `notebookName` |
 | `listPages` | all | Pages of a section (`sectionId`, or `sectionName` plus optional `notebookName`) |
 | `getPage` | all | Page content as Markdown (default), raw HTML with element IDs (`format: "html"`), or numbered blocks plus a `blocksVersion` for `composePage` (`format: "blocks"`) |
-| `searchPages` | all | Pages whose title contains `query`, optionally within a notebook or section |
+| `searchPages` | all | Finds pages by title (default), body text (`matchIn: "content"`), or either (`matchIn: "both"`). Optionally filter by notebook or section. Content searches scan up to `scanLimit` candidates (default 100, max 500) and report whether that limit cut the search short. |
 | `createPage` | write-section | New page in the writable section; `content` is Markdown, HTML or text, or `contentFile` names a local file to use as the body; `files` uploads local files with the page (see below) |
 | `composePage` | write-section | New page in the writable section built from the blocks of one source page or several merged pages, copied verbatim under added headings, optionally restyled with `theme: "developer"` (see below) |
 | `appendToPage` | write-section | Append content to a page in the writable section |
